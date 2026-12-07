@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Mirage Lens</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand" aria-label="Mirage Lens">Mirage <span>Lens</span></div>
+        <div class="machine-pill" id="machine-pill" title="This inference server">
+          <span class="live-dot"></span>
+          <span id="machine-text">Local machine</span>
+        </div>
+        <div class="topbar-spacer"></div>
+        <div class="model-pill" id="model-pill">Cactus Mirage · 51M params · 22 MB</div>
+      </header>
+
+      <div class="toolbar">
+        <div class="tool-group">
+          <div class="segmented" role="tablist" aria-label="Output">
+            <button class="seg is-active" id="tab-describe" role="tab" aria-selected="true">Describe</button>
+            <button class="seg" id="tab-extract" role="tab" aria-selected="false">Extract</button>
+          </div>
+          <button class="btn btn-primary" id="upload-btn" type="button">Upload image</button>
+          <button class="btn btn-dark" id="camera-btn" type="button">Live camera</button>
+          <input type="file" id="file-input" accept="image/*" hidden />
+        </div>
+
+        <div class="tool-group settings" aria-label="Inference settings">
+          <label class="setting" for="conf">
+            <span class="setting-label">conf</span>
+            <input type="range" id="conf" min="0" max="1" step="0.05" value="0.30" />
+            <span class="setting-value" id="conf-value">0.30</span>
+          </label>
+          <label class="setting" for="lang">
+            <span class="setting-label">lang</span>
+            <select id="lang" aria-label="Language">
+              <option value="en">en</option>
+              <option value="de">de</option>
+              <option value="fr">fr</option>
+              <option value="es">es</option>
+              <option value="it">it</option>
+              <option value="nl">nl</option>
+              <option value="pl">pl</option>
+            </select>
+          </label>
+          <label class="setting" for="masks">
+            <span class="setting-label">masks</span>
+            <select id="masks" aria-label="Masks">
+              <option value="on">on</option>
+              <option value="off">off</option>
+            </select>
+          </label>
+          <label class="setting" for="box">
+            <span class="setting-label">box</span>
+            <select id="box" aria-label="Box coordinate format">
+              <option value="xyxy">x,y,x,y</option>
+              <option value="xywh">x,y,w,h</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <main class="workspace">
+        <section class="center">
+          <div class="stage" id="stage">
+            <canvas id="canvas" aria-label="Image preview with Mirage overlays"></canvas>
+
+            <div class="empty" id="empty">
+              <div class="dropcard" id="dropcard">
+                <div class="drop-title">Drop a photo here</div>
+                <div class="drop-sub">or use Upload / Live camera.</div>
+                <div class="drop-note">
+                  Everything runs on this server's CPU. No GPU, no external API.
+                </div>
+              </div>
+            </div>
+
+            <div class="looking" id="looking" hidden>
+              <span>Mirage is looking<span class="dots"><span>.</span><span>.</span><span>.</span></span></span>
+            </div>
+
+            <div class="toast" id="toast" role="status" hidden></div>
+          </div>
+
+          <div class="extract-panel" id="extract-panel" hidden>
+            <div class="extract-head">
+              <span class="panel-label">FORM SCHEMA</span>
+              <select id="schema-select" aria-label="Form schema">
+                <option>Desk check</option>
+                <option>Safety check</option>
+                <option>Delivery check</option>
+                <option>Custom</option>
+              </select>
+              <span class="toolbar-spacer"></span>
+              <button class="btn btn-dark" id="run-extract" type="button">Run extract</button>
+            </div>
+            <textarea id="schema-json" spellcheck="false" aria-label="Form schema JSON"></textarea>
+            <div class="schema-error" id="schema-error" hidden></div>
+          </div>
+        </section>
+
+        <aside class="sidebar" aria-label="Mirage results">
+          <section class="side-block inference-block">
+            <h2>INFERENCE</h2>
+            <div class="inference-line">
+              <div class="ms-box" id="ms-box">
+                <span class="ms-number" id="inference-ms">—</span>
+                <span class="ms-unit">ms</span>
+              </div>
+            </div>
+            <div class="meta" id="inference-meta">round trip — · —</div>
+            <div class="meta meta-faint" id="inference-avg">avg —</div>
+          </section>
+
+          <section class="side-block" id="form-block" hidden>
+            <h2>FORM</h2>
+            <div class="form-fields" id="form-fields">
+              <span class="placeholder">—</span>
+            </div>
+          </section>
+
+          <section class="side-block">
+            <h2>SCENE</h2>
+            <div class="chips" id="scene"><span class="placeholder">—</span></div>
+          </section>
+
+          <section class="side-block">
+            <h2>OBJECTS</h2>
+            <div class="objects" id="objects"><span class="placeholder">—</span></div>
+          </section>
+
+          <section class="side-block">
+            <h2>TEXT (OCR)</h2>
+            <div class="ocr" id="ocr"><span class="placeholder">—</span></div>
+          </section>
+
+          <section class="side-block">
+            <h2>RELATIONS &amp; EVENTS</h2>
+            <div class="relations" id="relations"><span class="placeholder">—</span></div>
+          </section>
+
+          <section class="side-block reasoning-block">
+            <h2>REASONING TRACE</h2>
+            <div class="reasoning" id="reasoning"><span class="placeholder">—</span></div>
+          </section>
+        </aside>
+      </main>
+    </div>
+
+    <noscript>
+      <div class="noscript">Mirage Lens needs JavaScript to draw the camera and overlays.</div>
+    </noscript>
+    <script src="/static/app.js"></script>
+  </body>
+</html>

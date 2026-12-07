@@ -1,0 +1,376 @@
+Build a complete, self-contained localhost web application called "Mirage Lens" in the current directory. It is a dark, polished vision playground powered by the Cactus Mirage image-understanding model. The app must run entirely on this machine's CPU with no GPU and no external inference API. Use the Cactus Mirage model that is already available through the installed `cactus-compute` Python package.
+
+The result must be a working app, not a mockup. All object boxes, masks, OCR regions, scene facts, relations, reasoning text, and form probabilities must come from real Mirage inference on images uploaded or captured in the browser.
+
+## Environment
+
+- A Python virtual environment exists at `./env`.
+- `./env/bin/python` has `cactus-compute` and Pillow installed.
+- Mirage is used through `from cactus import Mirage`.
+- Create one shared `Mirage()` instance and treat it as expensive: load it once, serialize inference calls, and reuse it.
+- Serve the app at `http://127.0.0.1:8000` by default.
+- Use only the Python standard library for HTTP serving plus the installed model/Pillow packages. Use vanilla HTML, CSS, and JavaScript with no build step and no external CDN dependencies.
+- Provide a `run.sh` that launches the server with `./env/bin/python`. Also make `server.py` re-exec itself through `./env/bin/python` if invoked with a system Python that cannot import `cactus` or `PIL`.
+- The first run may download the Mirage weights. Cache them normally under `~/.cache/cactus`.
+- Include a short README with run instructions.
+
+## Deliverables
+
+Create at least:
+
+- `server.py` — local HTTP server and inference endpoints.
+- `static/index.html`
+- `static/styles.css`
+- `static/app.js`
+- `static/favicon.svg`
+- `run.sh` — executable launcher.
+- `README.md` — how to run and what the app does.
+
+You may also include a sample photo for manual testing.
+
+## Core product behavior
+
+The app has two modes selected by a segmented control in the toolbar:
+
+1. **Describe** — runs Mirage's full image description and draws overlays over the image. The sidebar shows scene facts, objects, OCR text, relations/events, and the reasoning trace.
+2. **Extract** — fills a small user-editable JSON-schema form and shows the probability distribution for every field. In this mode the image is shown without object overlays.
+
+The user can provide an image by:
+
+- Clicking **Upload image** and choosing a local image file.
+- Dragging an image file anywhere onto the image stage.
+- Pasting an image from the clipboard.
+- Starting the webcam with **Live camera**.
+
+The webcam button becomes **Stop camera** while the camera is active. Camera inference runs continuously, as fast as the model allows, and updates the overlays and sidebar while the video keeps playing. Camera frames are captured at roughly 640 px wide (for example 640×360 for 16:9). The preview is mirrored horizontally like a selfie camera, and overlays must be mirrored consistently with the preview. The frame sent to the model should still be unmirrored so OCR reads normal text.
+
+When media is loaded but inference is running, show a subtle status near the top-right of the image stage:
+
+`Mirage is looking...`
+
+For camera mode this status can remain visible continuously because inference is continuous.
+
+When there is no image or camera, show an empty state centered in the stage, inside a wide dashed rounded rectangle:
+
+- Title: `Drop a photo here`
+- Subtitle: `or use Upload / Live camera.`
+- Smaller note: `Everything runs on this server's CPU. No GPU, no external API.`
+
+## Backend requirements
+
+Implement a threaded local HTTP server.
+
+### `GET /api/status`
+
+Return JSON with:
+
+- `machine` — a friendly machine label, e.g. `M4 Pro MacBook Pro`. On macOS, derive the chip from `sysctl -n machdep.cpu.brand_string` and the model family from `system_profiler SPHardwareDataType`; fall back gracefully.
+- `vcpu` — CPU count.
+- `rss_mb` — resident memory of the server process.
+- `model` — `Cactus Mirage`.
+- `params` — `51M`.
+- `size_mb` — display as `22`.
+- `state` — `loading`, `ready`, or `error`.
+- `error` — null or an error string.
+- `cactus` — installed cactus-compute version.
+- `ok` — true.
+
+### `POST /api/describe`
+
+Request body:
+
+```json
+{
+  "image": "data:image/jpeg;base64,...",
+  "language": "en",
+  "options": {
+    "sections": ["scene", "objects", "regions", "text", "relations", "events", "reasoning"],
+    "conf": 0.3,
+    "text_conf": 0.3,
+    "max_objects": 40,
+    "fields": ["bbox", "score", "description", "position", "mask"],
+    "mask_format": "polygons"
+  }
+}
+```
+
+Use the real model call:
+
+```python
+model.describe(image_bytes, options=options, language=language)
+```
+
+Return:
+
+```json
+{
+  "ok": true,
+  "width": 1024,
+  "height": 768,
+  "result": { "...Mirage JSON..." },
+  "inference_ms": 123.4
+}
+```
+
+`inference_ms` must measure only the model call, not base64 decoding or HTTP transfer. Accept languages: `en`, `de`, `fr`, `es`, `it`, `nl`, `pl`.
+
+When masks are disabled in the UI, omit `mask` from `fields` and omit `mask_format`. This reduces output size and makes overlays cleaner.
+
+### `POST /api/extract`
+
+Request body:
+
+```json
+{
+  "image": "data:image/jpeg;base64,...",
+  "language": "en",
+  "form": {
+    "desk": {"enum": ["clean", "disaster", "a bit messy"]},
+    "mugs": {"type": "integer", "minimum": 0, "maximum": 10},
+    "laptop_open": {"enum": ["yes", "no"]}
+  }
+}
+```
+
+Use:
+
+```python
+model.extract(image_bytes, form, language=language)
+```
+
+Return the model result (`{"form": {...}}`) plus `inference_ms`, `width`, and `height`.
+
+Form schemas are JSON Schema-like:
+
+- Choice field: `{"enum": ["a", "b", "c"]}`
+- Count field: `{"type": "integer", "minimum": 0, "maximum": 10}`
+- Short text field: `{"type": "string", "maxLength": 60}`
+- A box-linked field may be supported if the model supports it.
+
+Extract results look like:
+
+```json
+{
+  "form": {
+    "desk": {
+      "value": "clean",
+      "probabilities": {"clean": 0.87, "disaster": 0.01, "a bit messy": 0.02, "-": 0.10}
+    },
+    "mugs": {
+      "value": 0,
+      "probabilities": {"0": 0.81, "1": 0.02, "2": 0.04, "...": 0.0}
+    }
+  }
+}
+```
+
+### Serving and errors
+
+- Serve `/` and static files from `static/`.
+- Prevent path traversal.
+- Return JSON errors with `{"ok": false, "error": "message"}`.
+- Reject malformed images, unsupported languages, non-object forms, and bodies over a safe limit.
+- Use `Content-Length` on every response.
+- If the model is still loading, wait for it; if its load failed, return a clear 503 error.
+- Friendly handling if the chosen port is already in use.
+
+## Frontend layout
+
+The app fills the viewport with a dark desktop layout:
+
+1. **Top bar** (about 56 px tall):
+   - Brand at left: `Mirage Lens`, where `Mirage` is white and `Lens` is purple. Tight, modern sans-serif, letter-spacing slightly negative.
+   - A rounded pill with a small green dot showing server facts, e.g. `M4 Pro MacBook Pro · 12 vCPU · 198.6 MB RSS`.
+   - Far right: a rounded bordered pill reading `Cactus Mirage · 51M params · 22 MB`.
+   - The status pill updates periodically (about every 5 seconds).
+
+2. **Toolbar** below the header:
+   - Left group:
+     - Segmented `Describe` / `Extract` tabs. Active tab has a slightly lighter raised background and border.
+     - Purple primary `Upload image` button.
+     - Dark `Live camera` button, becoming a red-outlined `Stop camera` button while active.
+   - Right group:
+     - `conf` label, a purple slider from 0 to 1 with 0.05 steps, and the numeric value shown to two decimals (default `0.30`).
+     - `lang` select with `en de fr es it nl pl`.
+     - `masks` select with `on` / `off`.
+     - `box` select with `x,y,x,y` / `x,y,w,h`.
+   - The settings group wraps below the left group on narrow screens.
+
+3. **Workspace**:
+   - Center column: the image/camera stage, plus the extract panel when in Extract mode.
+   - Right sidebar: about 378 px wide on desktop, independently scrollable, with a left border.
+   - On narrow screens, the sidebar stacks below the stage.
+
+4. **Extract panel** (only in Extract mode, below the stage):
+   - A top row with uppercase label `FORM SCHEMA`, a schema select, spacer, and a dark `Run extract` button at the right.
+   - Schema presets: `Desk check`, `Safety check`, `Delivery check`, `Custom`.
+   - A monospace JSON textarea below, editable.
+   - Selecting a preset replaces the textarea with that preset. Editing makes the select switch to `Custom`.
+   - `Run extract` validates the JSON, then runs extraction on the current media. Show an inline error for invalid JSON or an empty form.
+   - Save settings and the custom schema in `localStorage`.
+
+Default `Desk check` schema:
+
+```json
+{
+  "desk": {"enum": ["clean", "disaster", "a bit messy"]},
+  "mugs": {"type": "integer", "minimum": 0, "maximum": 10},
+  "laptop_open": {"enum": ["yes", "no"]}
+}
+```
+
+## Image stage and overlays
+
+Use a single `<canvas>` that fills the stage and draws the uploaded image or webcam video plus all overlays. Preserve aspect ratio with letterboxing (`object-fit: contain` behavior) and handle device pixel ratio for sharp lines and text.
+
+Mirage returns bounding boxes and mask polygon points normalized on a 0–1000 scale. Map them into the letterboxed image rectangle. When the camera preview is mirrored, mirror X coordinates for boxes, masks, and OCR overlays, while keeping label text readable.
+
+Draw in this order:
+
+1. The image or mirrored video.
+2. Segmentation masks:
+   - Fill each mask with its object color at low opacity.
+   - Stroke the mask outline in the same color.
+   - Selected object: stronger fill and thicker outline.
+   - Hovered object: medium fill.
+3. Object bounding boxes: thin colored rectangles, thicker when selected.
+4. OCR regions: white dashed rectangles. On hover of an OCR row, brighten/thicken the corresponding box and add a soft fill.
+5. Object labels on top.
+
+Object label pills:
+
+- Text is exactly `${object.name} ${score.toFixed(2)}`.
+- Place the pill at the top-left of the bounding box, slightly overlapping the top edge.
+- Clamp inside the visible image.
+- Rounded corners, medium-bold sans-serif, about 13 px.
+- Background is the object color.
+- Text is always a very dark ink (`#150f28`), including on purple, blue, green, yellow, pink, and orange backgrounds.
+- Selected pill gets a subtle white border.
+
+Palette, in repeating order:
+
+```text
+#8b5cf6  #34d399  #fbbf24  #38bdf8  #fb7185  #f472b6
+#a3e635  #fb923c  #22d3ee  #facc15  #c084fc  #4ade80
+#f87171  #60a5fa  #fbbf24  #34d399
+```
+
+Clicking an object row or a bounding box selects that object. Hovering a row highlights its box/mask. Clicking empty image space clears selection. Selected objects show a small coordinate line below their name in the sidebar using the chosen `box` format.
+
+## Right sidebar
+
+Dark panel with sections separated by thin borders. Section headings are uppercase, about 11 px, letter-spaced, muted gray.
+
+### INFERENCE
+
+- Large inference time number in a rounded box with a thin purple border, e.g. `196 ms`.
+- Below: `round trip 201 ms · 640×360`.
+- Below: `avg 134 ms`.
+- Round trip is measured in the browser from just before `fetch` to after JSON parsing.
+- Resolution is the displayed image resolution for uploaded photos and the captured frame resolution for camera frames.
+- Average is a rolling average over recent inferences.
+
+### FORM
+
+Visible only in Extract mode. If no result: `—`.
+
+For each form field:
+
+- Bold field name.
+- One row per possible value.
+- Row layout: label on the left, a thin probability track in the middle, percentage on the right.
+- Track is dark; filled portion is purple.
+- Sort rows by descending probability.
+- Display a literal `-` key as an en dash `–`.
+- Percentages are rounded whole numbers.
+- Bars scale with probability.
+
+### SCENE
+
+Render scene key/value pairs as small rounded chips: muted key, lighter value. Examples: `setting indoor room`, `lighting warm`, `atmosphere casual`. If empty: `—`.
+
+### OBJECTS
+
+Rows with:
+
+- Small colored dot matching the object color.
+- Bold object name.
+- Muted description assembled from the values of `object.description` (e.g. `orange and black`, `white, wood`, `blue shirt, neutral`).
+- Score at far right to two decimals.
+- Selected row gets a subtle filled border.
+- Truncate long descriptions with ellipsis.
+- If inference ran but there are no objects: `nothing above the confidence threshold`. If no inference yet: `—`.
+
+### TEXT (OCR)
+
+Rows with the OCR string and its score at the right. Hovering a row highlights its dashed box in the canvas. If empty: `—`.
+
+### RELATIONS & EVENTS
+
+Plain text lines such as:
+
+```text
+subject: 7, predicate: part_of, object: 8
+subject: 8, predicate: in_front_of, object: 6
+```
+
+Also append any `regions` entries as muted multi-line entries, for example:
+
+```text
+id: 7, name: candy cane, position: center, description: color: white and black, pattern: striped
+```
+
+If none: `—`.
+
+### REASONING TRACE
+
+Muted italic paragraph using `result.reasoning`. If empty: `—`.
+
+## Visual design
+
+- Near-black background, with the stage even darker than the panels.
+- Panel background approximately `#0b0b10`; lines approximately `#1d1d26` or softer.
+- Primary purple approximately `#7c5cff`; hover `#8d74ff`.
+- Text near `#ececf2`; muted `#8d8d9a`; faint `#5c5c68`.
+- The Stop camera button uses a translucent red background, dark red border, and light red text.
+- Buttons are about 38 px tall, rounded about 9 px, medium-weight sans-serif.
+- Selects are dark with a custom chevron and a visible border.
+- Slider track is dark with a purple filled portion and a purple thumb.
+- Use a system font stack (`-apple-system`, `BlinkMacSystemFont`, `Segoe UI`, `system-ui`).
+- Use monospace only for the JSON schema editor and coordinate readout.
+- Subtle transitions on hover; no bright gradients or glassmorphism.
+- Use quiet, thin scrollbars.
+
+## Interaction and state details
+
+- On upload, reset previous results, timings, selection, and hover.
+- Downscale very large uploads to a maximum of 1600 px on the long side before sending to the server. Keep the original image for display and show its natural resolution.
+- Send uploads as JPEG data URLs for predictable speed.
+- When settings change:
+  - Confidence, language, or masks should re-run inference for a still image after the change.
+  - For camera mode, new settings apply on the next continuous frame.
+  - Box format only changes the coordinate readout and does not need inference.
+- Switching modes re-runs inference for a still image. For camera mode, the running loop picks up the new mode.
+- Ignore stale responses if the user has uploaded a new image, stopped the camera, or switched modes while the request was in flight.
+- Prevent overlapping camera inference requests. Keep rendering the video while waiting.
+- Handle camera permission denial with a visible toast, not a silent failure.
+- Handle inference errors with a small dark toast at the lower-left of the stage.
+- Persist confidence, language, masks, box format, schema selection, and custom schema in `localStorage`.
+- Provide a `README.md` with the run command and a brief feature summary.
+
+## Acceptance criteria
+
+The app must:
+
+1. Start with `./run.sh` and serve the interface at `http://127.0.0.1:8000`.
+2. Show the empty-state drop card before media is loaded.
+3. Upload a photo and display real Mirage object boxes, masks, labels, OCR boxes, scene facts, relationships, and reasoning.
+4. Allow selecting objects by clicking rows or boxes, with visible mask/box emphasis.
+5. Run the live camera, mirror the preview correctly, and continuously update overlays and metrics.
+6. Switch to Extract mode, run the default desk form, and show probability bars from real Mirage output.
+7. Edit the JSON schema, run extraction, and render the new fields.
+8. Re-run inference when confidence, language, or masks change.
+9. Show inference time, round trip, resolution, and rolling average.
+10. Work in Chrome/Safari on localhost without console errors.
+11. Keep the layout usable when the window is narrowed, with the sidebar moving below the stage.
+12. Use real local inference only: no mocked model output and no external API calls.

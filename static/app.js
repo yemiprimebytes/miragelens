@@ -41,6 +41,7 @@
   const looking = $("looking");
   const toastEl = $("toast");
   const cameraBtn = $("camera-btn");
+  const downloadBtn = $("download-btn");
   const formBlock = $("form-block");
   const extractPanel = $("extract-panel");
   const schemaSelect = $("schema-select");
@@ -553,6 +554,7 @@
         state.timings.reduce((sum, value) => sum + value, 0) /
         state.timings.length;
       state.hadInference = true;
+      downloadBtn.hidden = false;
       state.selected = -1;
       state.hovered = -1;
       state.hoveredText = -1;
@@ -590,6 +592,30 @@
     if (!hasMedia()) return;
     if (state.stream) return; // the next camera pass picks up the new settings
     analyze();
+  }
+
+  function downloadAnnotated() {
+    if (!hasMedia() || !state.hadInference) {
+      toast("No annotated image to download");
+      return;
+    }
+    draw();
+    const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, -5);
+    const mode = state.mode === "extract" ? "extract" : "describe";
+    const filename = `mirage-${mode}-${timestamp}.png`;
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        toast("Failed to create image");
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast(`Saved ${filename}`);
+    }, "image/png");
   }
 
   /* --------------------------------------------------------------- rendering */
@@ -957,6 +983,7 @@
       state.result = null;
       state.formResult = null;
       state.hadInference = false;
+      downloadBtn.hidden = true;
       state.selected = -1;
       state.hovered = -1;
       state.hoveredText = -1;
@@ -1008,6 +1035,7 @@
       state.result = null;
       state.formResult = null;
       state.hadInference = false;
+      downloadBtn.hidden = true;
       state.selected = -1;
       state.hovered = -1;
       state.hoveredText = -1;
@@ -1056,6 +1084,7 @@
     state.result = null;
     state.formResult = null;
     state.hadInference = false;
+    downloadBtn.hidden = true;
     state.selected = -1;
     state.hovered = -1;
     state.hoveredText = -1;
@@ -1208,6 +1237,7 @@
       if (state.stream) stopCamera();
       else startCamera();
     });
+    downloadBtn.addEventListener("click", downloadAnnotated);
 
     canvas.addEventListener("mousemove", onCanvasMove);
     canvas.addEventListener("mouseleave", () => {

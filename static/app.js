@@ -600,10 +600,93 @@
       return;
     }
     draw();
+
+    const texts = (state.mode === "describe" && state.result && Array.isArray(state.result.text))
+      ? state.result.text
+      : [];
+
+    // Create export canvas with extra space for OCR legend
+    const exportCanvas = document.createElement("canvas");
+    const exportCtx = exportCanvas.getContext("2d");
+    const legendHeight = texts.length > 0 ? Math.min(texts.length * 28 + 40, 300) : 0;
+    const padding = 16;
+    const legendWidth = 380;
+
+    exportCanvas.width = canvas.width + (texts.length > 0 ? legendWidth + padding : 0);
+    exportCanvas.height = Math.max(canvas.height, legendHeight + padding * 2);
+
+    // Fill background
+    exportCtx.fillStyle = "#030305";
+    exportCtx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
+
+    // Draw main canvas content
+    exportCtx.drawImage(canvas, 0, 0);
+
+    // Draw OCR legend if there are text items
+    if (texts.length > 0) {
+      const legendX = canvas.width + padding;
+      const legendY = padding;
+      const itemHeight = 26;
+      const maxItems = Math.floor((exportCanvas.height - padding * 2) / itemHeight);
+
+      // Legend background
+      exportCtx.fillStyle = "rgba(11, 11, 16, 0.95)";
+      exportCtx.fillRect(legendX, legendY, legendWidth, Math.min(texts.length, maxItems) * itemHeight + 30);
+
+      // Legend border
+      exportCtx.strokeStyle = "#2a2a34";
+      exportCtx.lineWidth = 1;
+      exportCtx.strokeRect(legendX + 0.5, legendY + 0.5, legendWidth - 1, Math.min(texts.length, maxItems) * itemHeight + 29);
+
+      // Title
+      exportCtx.font = '600 13px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif';
+      exportCtx.fillStyle = "#ececf2";
+      exportCtx.textBaseline = "top";
+      exportCtx.fillText("TEXT (OCR) LEGEND", legendX + 12, legendY + 10);
+
+      // Legend items
+      exportCtx.font = '400 12px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif';
+      exportCtx.textBaseline = "middle";
+
+      texts.forEach((item, index) => {
+        if (index >= maxItems) return;
+        const y = legendY + 36 + index * itemHeight;
+        const color = PALETTE[(index + 100) % PALETTE.length]; // Offset to avoid clashing with object colors
+
+        // Color indicator
+        exportCtx.beginPath();
+        exportCtx.roundRect(legendX + 12, y + 1, 14, 14, 3);
+        exportCtx.fillStyle = color;
+        exportCtx.globalAlpha = 0.35;
+        exportCtx.fill();
+        exportCtx.globalAlpha = 1;
+        exportCtx.strokeStyle = color;
+        exportCtx.lineWidth = 2;
+        exportCtx.stroke();
+
+        // Text content
+        const text = item.string || "";
+        const score = typeof item.score === "number" ? ` (${item.score.toFixed(2)})` : "";
+        const displayText = text.length > 42 ? text.slice(0, 42) + "…" : text;
+
+        exportCtx.fillStyle = "#d9d9e3";
+        exportCtx.fillText(displayText + score, legendX + 36, y + 8);
+      });
+
+      // Show truncation notice if needed
+      if (texts.length > maxItems) {
+        const y = legendY + 36 + maxItems * itemHeight;
+        exportCtx.fillStyle = "#62626e";
+        exportCtx.font = '400 11px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif';
+        exportCtx.fillText(`+ ${texts.length - maxItems} more…`, legendX + 12, y + 8);
+      }
+    }
+
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, -5);
     const mode = state.mode === "extract" ? "extract" : "describe";
     const filename = `mirage-${mode}-${timestamp}.png`;
-    canvas.toBlob((blob) => {
+
+    exportCanvas.toBlob((blob) => {
       if (!blob) {
         toast("Failed to create image");
         return;

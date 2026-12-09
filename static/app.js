@@ -601,19 +601,54 @@
     }
     draw();
 
+    const objects = (state.mode === "describe" && state.result && Array.isArray(state.result.objects))
+      ? state.result.objects
+      : [];
     const texts = (state.mode === "describe" && state.result && Array.isArray(state.result.text))
       ? state.result.text
       : [];
 
-    // Create export canvas with extra space for OCR legend
+    if (objects.length === 0 && texts.length === 0) {
+      // No legends needed, just export the canvas as-is
+      const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, -5);
+      const mode = state.mode === "extract" ? "extract" : "describe";
+      const filename = `mirage-${mode}-${timestamp}.png`;
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          toast("Failed to create image");
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        a.click();
+        URL.revokeObjectURL(url);
+        toast(`Saved ${filename}`);
+      }, "image/png");
+      return;
+    }
+
+    // Create export canvas with extra space for legends
     const exportCanvas = document.createElement("canvas");
     const exportCtx = exportCanvas.getContext("2d");
-    const legendHeight = texts.length > 0 ? Math.min(texts.length * 28 + 40, 300) : 0;
     const padding = 16;
     const legendWidth = 380;
+    const sectionGap = 16;
+    const itemHeight = 26;
+    const titleHeight = 30;
 
-    exportCanvas.width = canvas.width + (texts.length > 0 ? legendWidth + padding : 0);
-    exportCanvas.height = Math.max(canvas.height, legendHeight + padding * 2);
+    // Calculate legend height
+    const objVisible = objects.length > 0;
+    const txtVisible = texts.length > 0;
+    const objItems = objVisible ? Math.min(objects.length, 20) : 0;
+    const txtItems = txtVisible ? Math.min(texts.length, 20) : 0;
+    const objHeight = objVisible ? (titleHeight + objItems * itemHeight + 10) : 0;
+    const txtHeight = txtVisible ? (titleHeight + txtItems * itemHeight + 10) : 0;
+    const legendHeight = objHeight + txtHeight + (objVisible && txtVisible ? sectionGap : 0) + padding * 2;
+
+    exportCanvas.width = canvas.width + legendWidth + padding;
+    exportCanvas.height = Math.max(canvas.height, legendHeight);
 
     // Fill background
     exportCtx.fillStyle = "#030305";
@@ -622,36 +657,40 @@
     // Draw main canvas content
     exportCtx.drawImage(canvas, 0, 0);
 
-    // Draw OCR legend if there are text items
-    if (texts.length > 0) {
-      const legendX = canvas.width + padding;
-      const legendY = padding;
-      const itemHeight = 26;
-      const maxItems = Math.floor((exportCanvas.height - padding * 2) / itemHeight);
+    // Legend panel background
+    const legendX = canvas.width + padding;
+    let legendY = padding;
 
-      // Legend background
-      exportCtx.fillStyle = "rgba(11, 11, 16, 0.95)";
-      exportCtx.fillRect(legendX, legendY, legendWidth, Math.min(texts.length, maxItems) * itemHeight + 30);
+    // Draw panel background
+    exportCtx.fillStyle = "rgba(11, 11, 16, 0.95)";
+    exportCtx.fillRect(legendX, legendY, legendWidth, legendHeight - padding * 2);
 
-      // Legend border
-      exportCtx.strokeStyle = "#2a2a34";
-      exportCtx.lineWidth = 1;
-      exportCtx.strokeRect(legendX + 0.5, legendY + 0.5, legendWidth - 1, Math.min(texts.length, maxItems) * itemHeight + 29);
+    // Panel border
+    exportCtx.strokeStyle = "#2a2a34";
+    exportCtx.lineWidth = 1;
+    exportCtx.strokeRect(legendX + 0.5, legendY + 0.5, legendWidth - 1, legendHeight - padding * 2 - 1);
+
+    // Helper: draw legend section
+    function drawLegendSection(title, items, getColor, getLabel, getSubLabel, getScore, maxItems = 20) {
+      if (items.length === 0) return 0;
+
+      const visibleItems = Math.min(items.length, maxItems);
+      const sectionHeight = titleHeight + visibleItems * itemHeight + 10;
 
       // Title
       exportCtx.font = '600 13px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif';
       exportCtx.fillStyle = "#ececf2";
       exportCtx.textBaseline = "top";
-      exportCtx.fillText("TEXT (OCR) LEGEND", legendX + 12, legendY + 10);
+      exportCtx.fillText(title, legendX + 12, legendY + 10);
 
-      // Legend items
+      // Items
       exportCtx.font = '400 12px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif';
       exportCtx.textBaseline = "middle";
 
-      texts.forEach((item, index) => {
-        if (index >= maxItems) return;
-        const y = legendY + 36 + index * itemHeight;
-        const color = PALETTE[(index + 100) % PALETTE.length]; // Offset to avoid clashing with object colors
+      for (let i = 0; i < visibleItems; i++) {
+        const item = items[i];
+        const y = legendY + titleHeight + i * itemHeight + 4;
+        const color = getColor(i, item);
 
         // Color indicator
         exportCtx.beginPath();
@@ -664,22 +703,83 @@
         exportCtx.lineWidth = 2;
         exportCtx.stroke();
 
-        // Text content
-        const text = item.string || "";
-        const score = typeof item.score === "number" ? ` (${item.score.toFixed(2)})` : "";
-        const displayText = text.length > 42 ? text.slice(0, 42) + "…" : text;
-
+        // Main label
         exportCtx.fillStyle = "#d9d9e3";
-        exportCtx.fillText(displayText + score, legendX + 36, y + 8);
-      });
+        exportCtx.fillText(getLabel(i, item), legendX + 36, y + 8);
 
-      // Show truncation notice if needed
-      if (texts.length > maxItems) {
-        const y = legendY + 36 + maxItems * itemHeight;
+        // Sub-label (description, score, etc.)
+        const sub = getSubLabel(i, item);
+        if (sub) {
+          exportCtx.font = '400 11px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif';
+          exportCtx.fillStyle = "#8d8d9a";
+          exportCtx.fillText(sub, legendX + 36, y + 8);
+          exportCtx.font = '400 12px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif';
+        }
+
+        // Score
+        const score = getScore(i, item);
+        if (score) {
+          exportCtx.fillStyle = "#8c8c99";
+          exportCtx.font = '400 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+          exportCtx.textAlign = "right";
+          exportCtx.fillText(score, legendX + legendWidth - 12, y + 8);
+          exportCtx.textAlign = "left";
+          exportCtx.font = '400 12px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif';
+        }
+      }
+
+      // Truncation notice
+      if (items.length > maxItems) {
+        const y = legendY + titleHeight + visibleItems * itemHeight + 4;
         exportCtx.fillStyle = "#62626e";
         exportCtx.font = '400 11px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif';
-        exportCtx.fillText(`+ ${texts.length - maxItems} more…`, legendX + 12, y + 8);
+        exportCtx.fillText(`+ ${items.length - maxItems} more…`, legendX + 12, y + 8);
       }
+
+      return sectionHeight;
+    }
+
+    // Draw OBJECTS legend
+    if (objVisible) {
+      const selectedIdx = state.selected;
+      const boxFormat = state.box;
+
+      drawLegendSection(
+        "OBJECTS",
+        objects,
+        (i) => PALETTE[i % PALETTE.length],
+        (i, obj) => obj.name || "object",
+        (i, obj) => {
+          const desc = descriptionText(obj);
+          const parts = [];
+          if (desc) parts.push(desc);
+          if (i === selectedIdx && Array.isArray(obj.bbox) && obj.bbox.length >= 4) {
+            const [x1, y1, x2, y2] = obj.bbox;
+            const vals = boxFormat === "xywh"
+              ? [x1, y1, Math.round(x2 - x1), Math.round(y2 - y1)]
+              : [Math.round(x1), Math.round(y1), Math.round(x2), Math.round(y2)];
+            parts.push(`box: ${vals.join(", ")}`);
+          }
+          return parts.join("  •  ");
+        },
+        (i, obj) => typeof obj.score === "number" ? obj.score.toFixed(2) : ""
+      );
+      legendY += objHeight + (txtVisible ? sectionGap : 0);
+    }
+
+    // Draw TEXT (OCR) legend
+    if (txtVisible) {
+      drawLegendSection(
+        "TEXT (OCR)",
+        texts,
+        (i) => PALETTE[(i + 100) % PALETTE.length],
+        (i, item) => {
+          const text = item.string || "";
+          return text.length > 42 ? text.slice(0, 42) + "…" : text;
+        },
+        (i, item) => "",
+        (i, item) => typeof item.score === "number" ? `(${item.score.toFixed(2)})` : ""
+      );
     }
 
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, -5);

@@ -257,6 +257,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/status":
             json_response(self, {"ok": True, **status_payload()})
             return
+        if path == "/health":
+            json_response(self, {"ok": True})
+            return
         if path in ("/", "/index.html"):
             self._static(STATIC / "index.html")
             return
